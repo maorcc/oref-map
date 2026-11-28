@@ -192,9 +192,13 @@ def main() -> None:
         apply(days, r2, archive, args.yes)
 
 
-def plan_files(days: list[str], r2: dict, archive: dict) -> tuple[dict, Counter]:
-    """New contents of each R2 day file in `days`, matched to the archive."""
+def plan_files(days: list[str], r2: dict, archive: dict) -> tuple[dict, dict, Counter]:
+    """New contents of each R2 day file in `days`, matched to the archive.
+
+    Returns (new, moved_out, counts). moved_out[day] maps each destination file to the
+    original copies of the entries that move there from `day`."""
     new: dict[str, list[dict]] = {day: [] for day in days}
+    moved_out: dict[str, dict[str, list[dict]]] = {}
     counts: Counter = Counter()
     seen: set = set()
     for day in days:
@@ -210,7 +214,9 @@ def plan_files(days: list[str], r2: dict, archive: dict) -> tuple[dict, Counter]
                 continue
             fixed = {**e, "alertDate": exact["alertDate"]}
             counts["retimed"] += fixed["alertDate"] != e["alertDate"]
-            counts["moved"] += target != day
+            if target != day:
+                counts["moved"] += 1
+                moved_out.setdefault(day, {}).setdefault(target, []).append(e)
             new[target].append(fixed)
     seen.update(e["rid"] for day, entries in r2.items() if day not in new for e in entries)
     for rid, e in archive.items():
@@ -220,15 +226,20 @@ def plan_files(days: list[str], r2: dict, archive: dict) -> tuple[dict, Counter]
             counts["added"] += 1
     for entries in new.values():
         entries.sort(key=lambda e: e["alertDate"])   # stable: ties keep their order
-    return new, counts
+    return new, moved_out, counts
 
 
 def apply(days: list[str], r2: dict, archive: dict, auto_yes: bool) -> None:
-    new, counts = plan_files(days, r2, archive)
-    changed = [day for day in days if new[day] != r2[day]]
-    print(f"\nApply plan: rewrite {len(changed)} of {len(days)} files; "
-          + ", ".join(f"{k} {v}" for k, v in counts.items()))
-    if not changed:
+    new, moved_out, counts = plan_files(days, r2, archive)
+    # Two phases, so a moved entry is never missing from both files: phase 1 writes every
+    # file but keeps the original copies of entries moving out; phase 2 drops those copies
+    # only from files whose destinations were all written.
+    phase1 = {day: sorted(new[day] + [e for out in moved_out.get(day, {}).values() for e in out],
+                          key=lambda e: e["alertDate"]) for day in days}
+    changed = [day for day in days if phase1[day] != r2[day]]
+    print(f"\nApply plan: rewrite {len(changed)} of {len(days)} files, then drop moved-out "
+          f"copies from {len(moved_out)}; " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    if not changed and not moved_out:
         return
     if not auto_yes and input("Rewrite these files in R2? [y/N] ").strip().lower() != "y":
         print("Nothing written.")
@@ -237,22 +248,31 @@ def apply(days: list[str], r2: dict, archive: dict, auto_yes: bool) -> None:
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 
-    def write(day: str) -> str:
+    def write(day: str, expected: list[dict], content: list[dict], tag: str) -> bool:
         try:
             current, raw = r2_get(day)
-            if current != r2[day]:
-                return f"  {day}: SKIPPED, changed since the plan was made; rerun"
-            (BACKUP_DIR / f"{day}.{stamp}.jsonl").write_text(raw, encoding="utf-8")
-            r2_put(day, to_jsonl(new[day]))
+            if current != expected:
+                print(f"  {day}: SKIPPED, changed since the plan was made; rerun", flush=True)
+                return False
+            (BACKUP_DIR / f"{day}.{stamp}{tag}.jsonl").write_text(raw, encoding="utf-8")
+            r2_put(day, to_jsonl(content))
         except Exception as e:  # noqa: BLE001 - report every file, then the summary
-            return f"  {day}: FAILED, {e}"
-        return f"  {day}: {len(current)} -> {len(new[day])} entries"
+            print(f"  {day}: FAILED, {e}", flush=True)
+            return False
+        print(f"  {day}: {len(current)} -> {len(content)} entries{tag}", flush=True)
+        return True
 
     check_wrangler()   # refresh the OAuth token once before the parallel writes
     with ThreadPoolExecutor(R2_WRITERS) as pool:
-        for line in pool.map(write, changed):
-            print(line, flush=True)
-    print(f"Backups: {BACKUP_DIR}/<day>.{stamp}.jsonl")
+        ok = dict(zip(changed, pool.map(lambda d: write(d, r2[d], phase1[d], ""), changed),
+                      strict=True))
+    ok.update({day: True for day in days if day not in ok})      # unchanged: already right
+    for day, outs in moved_out.items():
+        if ok[day] and all(ok[dest] for dest in outs):
+            write(day, phase1[day], new[day], ".phase2")
+        else:
+            print(f"  {day}: kept its moved-out copies (a write failed); rerun")
+    print(f"Backups: {BACKUP_DIR}/<day>.{stamp}*.jsonl")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ Usage:
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -179,8 +180,12 @@ def fetch_archive(first_day: str, last_day: str) -> dict[str, list[dict]]:
 
 # --- R2 via wrangler ---
 
+# A global wrangler if installed; otherwise npx, which may download it first.
+WRANGLER = ["wrangler"] if shutil.which("wrangler") else ["npx", "--yes", "wrangler"]
+
+
 def wrangler(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["wrangler", *args], check=False, capture_output=True, text=True,
+    return subprocess.run([*WRANGLER, *args], check=False, capture_output=True, text=True,
                           timeout=120)
 
 
