@@ -39,12 +39,13 @@ anymore: CloudFront answers it with 403.
 
 - `web/index.html` — Single-file map page (all JS/CSS inline)
 - `web/prediction-mode.js` — Launch-direction prediction overlay (lazy-loaded)
-- `web/cities_geo.json` — Location → [lat, lng] lookup
+- `web/oref_points.json` — Location → [lat, lng] lookup, loaded on demand by the ellipse and prediction modes
 - `functions/api/` — Pages Functions: 303-redirect alert requests to the relay; `day-history` serves R2
 - `oref-relay/index.js` — Node/Express relay: polls Oref, serves `/api2/{alerts,history,alarms-history}` and `/status`. Not deployed by CI; updated by hand on its host (runbook: `oref-relay/SETUP.md`)
 - `worker/` — Legacy placement-pinned proxy Worker (proxy1-3). Still deployed by CI, unused: CloudFront blocks it
 - `ingestion/src/index.js` — Cloudflare Worker cron: fetches the relay's `/api2/alarms-history` and appends to R2 day-history files
-- `tools/backfill_history.py` — Manual script to rebuild R2 day-history files from the oref API. Run from a residential Israeli connection
+- `tools/backfill_history.py` — Manual script that adds entries missing from R2 day-history files, from the oref archive. Run from a residential Israeli connection
+- `tools/audit_history.py` — Compares R2 with the oref archive (read-only report); `--apply` rewrites files to match it (exact seconds)
 - `tools/poll-coderabbit.sh` — Polls CodeRabbit review status on a PR via GitHub commit status API
 - `docs/map-requirements.md` — Feature requirements doc
 
@@ -150,7 +151,7 @@ Do **not** use `cat`/`category` for classification — the same number is reused
 | `תושבי האזורים הבאים אינם צריכים לשהות יותר בסמיכות למרחב המוגן.` | No longer need to stay near shelter | 🟢 Green (fades) |
 | `סיום שהייה בסמיכות למרחב המוגן` | End of stay near shelter | 🟢 Green (fades) |
 
-- Green titles are matched by substring (`הסתיים` — covers `האירוע הסתיים` and `אירוע חדירת מחבלים הסתיים`; `ניתן לצאת` (excluding titles that also contain `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות`) to catch variants.
+- Green titles are matched by substring (`הסתיים` — covers `האירוע הסתיים` and `אירוע חדירת מחבלים הסתיים`; `ניתן לצאת` (excluding titles that also contain `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות`) to catch variants. The bare title `עדכון` ("update") is also green.
 - Yellow titles are matched by exact string or substring: `לשפר את המיקום למיגון המיטבי`, `להישאר בקרבתו`, `התקרבו למרחב מוגן` (substring — also catches the `איום מלבנון - …` prefixed form).
 - Threat titles (red `ירי רקטות וטילים`, purple `חדירת כלי טיס עוין`, brown `חדירת מחבלים`) are matched by **substring**, so combined forms like `<threat> - היכנסו למרחב המוגן` classify by threat. The green "ended" check runs first, so `<threat> - האירוע הסתיים` stays green.
 - API sometimes uses double spaces in titles — normalize with `.replace(/\s+/g, ' ')` before matching.

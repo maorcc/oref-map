@@ -6,7 +6,7 @@ A static single-page web app showing live Pikud HaOref (Home Front Command) aler
 
 Note: the displayed visitor count comes from the Pages Function at `/api/analytics`,
 which queries Cloudflare analytics and returns aggregated visit counts for the last
-hour and last 24 hours. The client polls this endpoint once per minute.
+hour and last 24 hours. The client polls this endpoint every 30 seconds.
 
 ## Stack
 
@@ -102,18 +102,20 @@ Alerts are classified by **title text** only — category numbers are unreliable
 
 | State | Color | Title match |
 |-------|-------|-------------|
-| Danger | Red | `ירי רקטות וטילים`, `נשק לא קונבנציונלי`, `חדירת מחבלים`, `היכנסו מייד למרחב המוגן`, `היכנסו למרחב המוגן` |
-| Danger | Purple | `חדירת כלי טיס עוין` |
-| Caution | Yellow | `בדקות הקרובות צפויות להתקבל התרעות באזורך`; substring: `לשפר את המיקום למיגון המיטבי`, `יש לשהות בסמיכות למרחב המוגן` |
-| All-clear | Green | Substring: `האירוע הסתיים`, `ניתן לצאת` (excluding `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות` |
+| All-clear | Green | Substring: `הסתיים`, `ניתן לצאת` (excluding `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות`; exact: `עדכון` |
+| Caution | Yellow | Exact: `בדקות הקרובות צפויות להתקבל התרעות באזורך`, `יש לשהות בסמיכות למרחב המוגן`; substring: `לשפר את המיקום למיגון המיטבי`, `התקרבו למרחב מוגן`, `להישאר בקרבתו` |
+| Danger | Purple | Substring: `חדירת כלי טיס עוין` |
+| Danger | Brown | Substring: `חדירת מחבלים` |
+| Inherit | Red/purple/brown | Exact: `היכנסו מייד למרחב המוגן`, `היכנסו למרחב המוגן`; substring: `בזמן ההתגוננות העומד לרשותכם`. Keeps the location's current threat color, red if it has none |
+| Danger | Red | Substring: `ירי רקטות וטילים`; exact: `נשק לא קונבנציונלי` |
 | Normal | — | No alert |
 
-Unknown titles default to red and log a console warning.
+`classifyTitle` checks the rows in this order, so `<threat> - האירוע הסתיים` is green and `<threat> - היכנסו למרחב המוגן` takes the threat's color. Unknown titles default to red and log a console warning.
 
 ### State Transitions & Priority
 
-- **Priority**: `red > purple > yellow` — a lower-priority color cannot overwrite a higher one. Green (all-clear) always overrides any active state.
-- **Green fade**: After receiving an all-clear, the polygon fades out over `GREEN_FADE_MS` (60 seconds) then returns to normal.
+- **Priority**: `red > purple > brown > yellow` — a lower-priority color cannot overwrite a higher one. Green (all-clear) always overrides any active state.
+- **Green fade**: After receiving an all-clear, the polygon fades out over `GREEN_FADE_MS` (2 minutes) then returns to normal.
 - **Page load**: History API is fetched to reconstruct current state before polling begins.
 
 ## Map Rendering
@@ -198,9 +200,7 @@ Both produce the same `protomaps` basemap schema — the map code works identica
 
 ### Geocoding
 
-`web/cities_geo.json` maps ~1,430 Oref location names to `[lat, lng]`. Locations without coordinates are silently skipped.
-
-**Known gap**: Locations south of ~30.6°N (Eilat, Arava valley) are missing from the geocoding data.
+The main map needs no coordinates: alerts are matched to polygons by location name (`featureMap`). `web/oref_points.json` maps the 1,449 Oref location names to `[lat, lng]` and is loaded on demand (`ensureOrefPoints`) by the ellipse and prediction modes.
 
 ## UI
 
@@ -322,7 +322,7 @@ A Cloudflare Worker with a cron trigger every 2 minutes (`1/2 * * * *`, odd minu
 
 **Error handling**: On fetch failure (any non-2xx, including the relay's 502 when Oref can't be reached), the run exits without writing a marker — the next cron fires 2 minutes later. If all attempts fail, the alert-check sends a Pushover notification, so an outage must last about 10 minutes to trigger it. R2 write failures and CPU limit crashes are **not** notified — check dashboard logs.
 
-**Silent-gap incident (2026-10/11)**: the old upstream hostname stopped resolving sometime between 2026-10-19 and 2026-11-08. The relay kept answering `200 []`, so every window was marked processed with 0 entries and no alert fired. R2 has no data for that period until it is backfilled. The relay now returns 502 on upstream failure; markers hold the entry count, so a run of `0` markers during known alerts is the tell-tale sign.
+**Silent-gap incident (2026-10/11)**: the old upstream hostname stopped resolving sometime between 2026-10-19 and 2026-11-08. The relay kept answering `200 []`, so every window was marked processed with 0 entries and no alert fired. The missing entries were backfilled on 2026-11-28. The relay now returns 502 on upstream failure; markers hold the entry count, so a run of `0` markers during known alerts is the tell-tale sign.
 
 ### Day-history API (`functions/api/day-history.js`)
 
@@ -337,19 +337,36 @@ Pages Function serving R2 data as JSON.
 
 ### Backfill script (`tools/backfill_history.py`)
 
-Python script for manually filling historical data. Fetches all ~1,450 cities from the Oref API (`mode=3`, month of data per city), deduplicates by `rid`, groups by date.
+Manual script that adds missing entries to R2 day files from Oref's archive (`www.oref.org.il/api/v1/AlertHistory`). Runs from a residential Israeli connection, with wrangler logged in and `CLOUDFLARE_ACCOUNT_ID` set.
 
 **Usage**:
 ```bash
-uv run tools/backfill_history.py            # WAR_START..yesterday, interactive
-uv run tools/backfill_history.py --today    # merge today first (no prompt), then interactive
+uv run tools/backfill_history.py --from 2026-10-19 --dry-run   # report only
+uv run tools/backfill_history.py --from 2026-10-19             # report, confirm, write
+uv run tools/backfill_history.py --from 2026-10-19 --to 2026-11-01 --yes
 ```
 
-**Interactive mode** (past dates): Downloads the existing R2 file for each date, compares `rid` sets, shows a diff summary, saves both versions to `tmp/backfill-compare/`, and prompts per date.
+- Fetches the archive for the whole range with date-range paging (200 per page, 1 s between requests), and groups it with `r2_date_key()` (hour ≥ 23 goes to the next day's file, as in ingestion).
+- Reads each R2 file directly with `wrangler r2 object get` (not `/api/day-history`, which may be cached), and prints a per-day table: entries in R2, in the archive, to add, and in R2 only.
+- **Add-only**: entries are matched by `rid`. Missing entries are added with exact seconds; existing entries are never changed or removed. Each file is saved to `backups/r2/` (git-ignored) before it is overwritten, as a rollback copy.
+- **Cron safety**: ingestion appends without checking `rid`s and writes with a plain read-then-put. Entries in windows the cron may still process (window ending at Q is done by Q+14 min) are left to it. Files it may still write are written only in a minute when no cron runs, after the cron has written the marker of its last window (or given up on it), right after a fresh read, and only if at least 20 s remain before the next cron run. If an upload still ends inside a cron minute, the script says to rerun it, which restores anything the cron wrote meanwhile.
+- **Rounded neighbors**: the old API rounded to the nearest minute, so an alert at 22:59:45 may be in the next day's file as 23:00:00. `rid`s are compared across all files read plus the day after the range, so such entries are not added twice.
+- Reruns are safe: entries already in R2 are skipped.
 
-**`--today` mode**: Merges backfill data with the existing R2 file for today (union by `rid`). Uses a **cron-aware cutoff** — only includes backfill entries before the last completed quarter-hour boundary (`:00`, `:15`, `:30`, `:45`, available 3 min after each) to avoid creating duplicates when the next cron run appends. Prints a timing summary with margin to next cron.
+### History audit (`tools/audit_history.py`)
 
-Both modes use `r2_date_key()` to group events — entries with `alertDate` hour ≥ 23 go to the next day's file, matching the ingestion worker's partitioning.
+Read-only comparison of R2 with the archive for a range of R2 days, matched by `rid`. It reports, per day, entries missing from R2, entries only in R2, duplicates, entries in the wrong day file, times off by more than 30 s, and city/title mismatches, and writes the details to `reports/` (git-ignored). Archive days are cached in `cache/oref-archive/` (git-ignored), so reruns don't fetch them again; a full run from 2026-02-28 fetches ~440k entries and takes about an hour the first time.
+
+```bash
+uv run tools/audit_history.py --from 2026-02-28            # report only
+uv run tools/audit_history.py --from 2026-02-28 --apply    # report, plan, confirm, rewrite
+```
+
+`--apply` rewrites each file in the range to match the archive: exact times, each entry in the file its exact time belongs to, missing entries added, entries the archive lacks kept. Files outside the range and files the cron may still write are not touched. Each file is re-read before it is written, skipped if it changed since the plan, and backed up to `backups/r2/` first. Entries that move to another day file are written in two phases: every file is written first with the original copies still in place, and those copies are dropped only from files whose destination writes succeeded, so a failed write never loses an entry.
+
+The first audit (2026-11-28, 2026-02-28 to 2026-11-27) found no gaps besides the one backfilled that day: 21 missing entries (area-wide notices such as `ברחבי הארץ`, which the old city-by-city backfill never fetched), 1 entry only in R2, 56 entries in the next day's file because the old API rounded 22:59:3x to 23:00, and 98% of times rounded to the minute. The archive's `count` endpoint reports ~2% more than its listing returns on busy days; paging was verified to be complete (shifted page boundaries return the same set), and R2, built independently from the old API, agrees with the listing.
+
+`--apply` then rewrote 119 files (exact seconds for 434,996 entries, 21 added, 56 moved). A rerun of the audit found every archive entry in R2, in the right day file, with its exact time; the one entry only in R2 was kept.
 
 ### Why ingestion goes through the relay
 
@@ -390,7 +407,7 @@ GitHub Actions (`.github/workflows/deploy.yml`) deploys on push to `main`:
 
 The Pages project serves static assets and Pages Functions (`/api/*`). The proxy Workers (`worker/`) are still deployed by CI but carry no traffic: the Pages Functions redirect to the relay, and CloudFront blocks the Workers' egress IPs anyway.
 
-**The relay is not deployed by CI.** It runs as a long-lived Node process plus `cloudflared` on its host and is updated by hand: copy `oref-relay/index.js`, restart the service, then check `/status` (all three `updatedAt` values should be recent once `/api2/alarms-history` has been requested). Setup notes are in `oref-relay/README.txt`. Its host must have a residential Israeli IP (see [Access to Oref](#access-to-oref-geo-blocking-and-cloudfront)).
+**The relay is not deployed by CI.** It runs as a long-lived Node process plus `cloudflared` on its host and is updated by hand: copy `oref-relay/index.js`, restart the service, then check `/status` (all three `updatedAt` values should be recent once `/api2/alarms-history` has been requested). The runbook is `oref-relay/SETUP.md`. Its host must have a residential Israeli IP (see [Access to Oref](#access-to-oref-geo-blocking-and-cloudfront)).
 
 ### Cloudflare accounts
 
