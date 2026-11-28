@@ -82,7 +82,10 @@ Optional query params on the list endpoint: `cities=<names>` and `categoryIds=<i
   exact seconds are in `time`. The old `GetAlarmsHistory.aspx` `alertDate` was **rounded** to
   the nearest minute, so for the same `rid` it can be one minute later than the new `dateTime`.
 - Field names differ from the old API: `category_Desc` (capital D) instead of `category_desc`.
-- Coverage reaches back at least to 2026-03 (the 2026-03-01 range returned the full day).
+- Coverage reaches back at least to 2026-02-28: a full comparison with R2 from that day on
+  (2026-11-28) found every R2 entry but one in the archive.
+- The `count` endpoint reports ~2% more than the listing returns on busy days. Paging is
+  complete (shifted page boundaries return the same set), so trust the listing.
 
 ## City name character encoding
 

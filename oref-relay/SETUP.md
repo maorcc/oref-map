@@ -1,6 +1,6 @@
 # Oref relay — production runbook
 
-*State as of 2026-11-27.* How the production relay is run and operated. For the design
+*State as of 2026-11-28.* How the production relay is run and operated. For the design
 and why it exists, see `docs/architecture.md` § "Access to Oref"; for the Oref endpoints,
 see `docs/oref-sources.md`.
 
@@ -226,19 +226,13 @@ cd <relay-dir> && npm update && npm audit && sudo systemctl restart oref-status
 
 ## Open issues
 
-1. **R2 day-history gap.** `alerts-history.oref.org.il` stopped resolving sometime between
-   2026-10-19 and 2026-11-08. The relay kept answering `200 []`, so ingestion recorded
-   every window as empty without alerting. The relay now uses
-   `www.oref.org.il/api/v1/AlertHistory` and answers 502 on failure. Still to do: deploy
-   it on the relay machine, then backfill R2 from 2026-10-19 with
-   `tools/backfill_history.py --from 2026-10-19` (see `docs/architecture.md`).
-2. **Single point of failure.** Production depends on one relay and one home connection.
+1. **Single point of failure.** Production depends on one relay and one home connection.
    Add a second relay on a different connection (see above).
-3. **Unknown-title detection is off** (see legacy table); it needs to move into the relay
+2. **Unknown-title detection is off** (see legacy table); it needs to move into the relay
    or another path that sees real traffic.
-4. **Oref may block residential relays too.** If the cloud-IP block is deliberate, the
+3. **Oref may block residential relays too.** If the cloud-IP block is deliberate, the
    durable fix is an allowlist or official feed access from Oref.
-5. **Node 22 on 32-bit ARM ends April 2027** (only relevant on such a host).
+4. **Node 22 on 32-bit ARM ends April 2027** (only relevant on such a host).
 
 ## Incident timeline (Israel time)
 
@@ -251,3 +245,7 @@ cd <relay-dir> && npm update && npm audit && sudo systemctl restart oref-status
 | 2026-11-26 12:15 | Relay starts again; every Oref poll returns 403. oref-map.org serves no live data. |
 | 2026-11-27 ~12:12 | Relay and tunnel moved to a machine with a residential IP. Live alerts and history restored. |
 | 2026-11-27 | New archive endpoint found (`/api/v1/AlertHistory`); relay updated to use it. |
+| 2026-11-28 17:50 | New relay deployed; ingestion gets real data again. |
+| 2026-11-28 ~18:20 | `tools/backfill_history.py` adds the 18 missing entries (2026-11-08, -11, -13, -23) to R2. |
+| 2026-11-28 20:14 | Relay deployed with the 60-minute archive lookback and 503 on stale live data. |
+| 2026-11-28 ~22:10 | `tools/audit_history.py --apply` rewrites R2 from 2026-02-28 to match the archive (exact seconds, 21 entries added, 56 moved to the right day file). |

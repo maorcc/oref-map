@@ -322,7 +322,7 @@ A Cloudflare Worker with a cron trigger every 2 minutes (`1/2 * * * *`, odd minu
 
 **Error handling**: On fetch failure (any non-2xx, including the relay's 502 when Oref can't be reached), the run exits without writing a marker — the next cron fires 2 minutes later. If all attempts fail, the alert-check sends a Pushover notification, so an outage must last about 10 minutes to trigger it. R2 write failures and CPU limit crashes are **not** notified — check dashboard logs.
 
-**Silent-gap incident (2026-10/11)**: the old upstream hostname stopped resolving sometime between 2026-10-19 and 2026-11-08. The relay kept answering `200 []`, so every window was marked processed with 0 entries and no alert fired. R2 has no data for that period until it is backfilled. The relay now returns 502 on upstream failure; markers hold the entry count, so a run of `0` markers during known alerts is the tell-tale sign.
+**Silent-gap incident (2026-10/11)**: the old upstream hostname stopped resolving sometime between 2026-10-19 and 2026-11-08. The relay kept answering `200 []`, so every window was marked processed with 0 entries and no alert fired. The missing entries were backfilled on 2026-11-28. The relay now returns 502 on upstream failure; markers hold the entry count, so a run of `0` markers during known alerts is the tell-tale sign.
 
 ### Day-history API (`functions/api/day-history.js`)
 
@@ -366,6 +366,8 @@ uv run tools/audit_history.py --from 2026-02-28 --apply    # report, plan, confi
 
 The first audit (2026-11-28, 2026-02-28 to 2026-11-27) found no gaps besides the one backfilled that day: 21 missing entries (area-wide notices such as `ברחבי הארץ`, which the old city-by-city backfill never fetched), 1 entry only in R2, 56 entries in the next day's file because the old API rounded 22:59:3x to 23:00, and 98% of times rounded to the minute. The archive's `count` endpoint reports ~2% more than its listing returns on busy days; paging was verified to be complete (shifted page boundaries return the same set), and R2, built independently from the old API, agrees with the listing.
 
+`--apply` then rewrote 119 files (exact seconds for 434,996 entries, 21 added, 56 moved). A rerun of the audit found every archive entry in R2, in the right day file, with its exact time; the one entry only in R2 was kept.
+
 ### Why ingestion goes through the relay
 
 **Cron triggers do not obey worker placement**: the ingestion cron always runs from a non-Israeli colo, so it could never call Oref directly. Since late 2026 CloudFront also blocks every Cloudflare egress IP, so no Worker can reach Oref at all. The ingestion worker therefore fetches from the relay (`HISTORY_PROXY_URL` in `ingestion/wrangler.toml`).
@@ -405,7 +407,7 @@ GitHub Actions (`.github/workflows/deploy.yml`) deploys on push to `main`:
 
 The Pages project serves static assets and Pages Functions (`/api/*`). The proxy Workers (`worker/`) are still deployed by CI but carry no traffic: the Pages Functions redirect to the relay, and CloudFront blocks the Workers' egress IPs anyway.
 
-**The relay is not deployed by CI.** It runs as a long-lived Node process plus `cloudflared` on its host and is updated by hand: copy `oref-relay/index.js`, restart the service, then check `/status` (all three `updatedAt` values should be recent once `/api2/alarms-history` has been requested). Setup notes are in `oref-relay/README.txt`. Its host must have a residential Israeli IP (see [Access to Oref](#access-to-oref-geo-blocking-and-cloudfront)).
+**The relay is not deployed by CI.** It runs as a long-lived Node process plus `cloudflared` on its host and is updated by hand: copy `oref-relay/index.js`, restart the service, then check `/status` (all three `updatedAt` values should be recent once `/api2/alarms-history` has been requested). The runbook is `oref-relay/SETUP.md`. Its host must have a residential Israeli IP (see [Access to Oref](#access-to-oref-geo-blocking-and-cloudfront)).
 
 ### Cloudflare accounts
 
