@@ -14,7 +14,7 @@ Live map of Israel showing [Pikud HaOref](https://www.oref.org.il) (Home Front C
 ## Features
 
 - Colored Voronoi area polygons per location — adjacent same-colored areas merge into contiguous zones
-- Timeline slider to scrub through the last ~1–2 hours of alert history
+- Timeline to replay any day since the war began (2026-02-28)
 - Sound alerts — optional audio notifications for new alerts (muted by default, toggle via 🔇)
 - Click any area to see its alert history
 - About modal — click ⓘ or the title for info and disclaimer
@@ -23,8 +23,9 @@ Live map of Israel showing [Pikud HaOref](https://www.oref.org.il) (Home Front C
 |-------|---------|
 | 🔴 Red | Rocket/missile fire |
 | 🟣 Purple | Drone/aircraft infiltration |
+| 🟤 Brown | Terrorist infiltration |
 | 🟡 Yellow | Early warning / preparedness — go near your shelter, sirens may follow |
-| 🟢 Green | Event ended (fades out after 1 minute) |
+| 🟢 Green | Event ended (fades out after 2 minutes) |
 
 ## Development
 
@@ -38,33 +39,33 @@ The polygon data file (`locations_polygons.json`) is not in the repo — `./web-
 
 ## Deploy
 
-Deployed to [Cloudflare Pages](https://pages.cloudflare.com) (static assets + TLV proxy):
+Pushing to `main` deploys the [Cloudflare Pages](https://pages.cloudflare.com) site and the ingestion Worker through GitHub Actions. To deploy the site by hand:
 
 ```sh
 ./deploy
 ```
 
-The fallback Worker (for non-TLV users) is deployed separately:
-
-```sh
-cd worker && npx wrangler deploy
-```
+The relay (`oref-relay/`) is updated by hand on its host; see `oref-relay/SETUP.md`.
 
 ## Structure
 
 ```
 web/
   index.html          # single-file map app (all JS/CSS inline)
-  cities_geo.json     # location → [lat, lng] lookup
+  oref_points.json    # location → [lat, lng] lookup
 functions/
   api/
-    alerts.js         # proxies live alerts API
-    history.js        # proxies history API
-    alarms-history.js # proxies extended history API
+    alerts.js, history.js, alarms-history.js  # thin wrappers around _proxy.js
+    _proxy.js         # 303-redirects alert requests to the relay
+    day-history.js    # serves a day's alert history from R2
     analytics.js      # Cloudflare analytics summary for visitor counts
-worker/
-  src/index.js        # fallback proxy for non-TLV users (placement: azure:israelcentral)
-  wrangler.toml       # Worker config with placement and /api2/* route
+    analytics-daily.js # daily visit counts for the about page
+oref-relay/
+  index.js            # relay: polls Oref from a residential Israeli connection
+ingestion/
+  src/index.js        # cron Worker: appends the archive to R2 day files
+tools/                # backfill and audit scripts for the R2 history
+worker/               # legacy proxy Workers, unused (Oref blocks them)
 ```
 
 ## Contributing
@@ -89,7 +90,7 @@ Thanks to [@uripeer3](https://github.com/uripeer3), [@tomerkon](https://github.c
 
 ## Data
 
-Polls the Oref APIs:
+Polls the Oref APIs through the relay:
 
 - **Live alerts** (`/api/alerts`) — every 1 second
 - **History** (`/api/history`) — every 10 seconds

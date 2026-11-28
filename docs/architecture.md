@@ -6,7 +6,7 @@ A static single-page web app showing live Pikud HaOref (Home Front Command) aler
 
 Note: the displayed visitor count comes from the Pages Function at `/api/analytics`,
 which queries Cloudflare analytics and returns aggregated visit counts for the last
-hour and last 24 hours. The client polls this endpoint once per minute.
+hour and last 24 hours. The client polls this endpoint every 30 seconds.
 
 ## Stack
 
@@ -102,18 +102,20 @@ Alerts are classified by **title text** only — category numbers are unreliable
 
 | State | Color | Title match |
 |-------|-------|-------------|
-| Danger | Red | `ירי רקטות וטילים`, `נשק לא קונבנציונלי`, `חדירת מחבלים`, `היכנסו מייד למרחב המוגן`, `היכנסו למרחב המוגן` |
-| Danger | Purple | `חדירת כלי טיס עוין` |
-| Caution | Yellow | `בדקות הקרובות צפויות להתקבל התרעות באזורך`; substring: `לשפר את המיקום למיגון המיטבי`, `יש לשהות בסמיכות למרחב המוגן` |
-| All-clear | Green | Substring: `האירוע הסתיים`, `ניתן לצאת` (excluding `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות` |
+| All-clear | Green | Substring: `הסתיים`, `ניתן לצאת` (excluding `להישאר בקרבתו`), `החשש הוסר`, `יכולים לצאת`, `אינם צריכים לשהות`, `סיום שהייה בסמיכות`; exact: `עדכון` |
+| Caution | Yellow | Exact: `בדקות הקרובות צפויות להתקבל התרעות באזורך`, `יש לשהות בסמיכות למרחב המוגן`; substring: `לשפר את המיקום למיגון המיטבי`, `התקרבו למרחב מוגן`, `להישאר בקרבתו` |
+| Danger | Purple | Substring: `חדירת כלי טיס עוין` |
+| Danger | Brown | Substring: `חדירת מחבלים` |
+| Inherit | Red/purple/brown | Exact: `היכנסו מייד למרחב המוגן`, `היכנסו למרחב המוגן`; substring: `בזמן ההתגוננות העומד לרשותכם`. Keeps the location's current threat color, red if it has none |
+| Danger | Red | Substring: `ירי רקטות וטילים`; exact: `נשק לא קונבנציונלי` |
 | Normal | — | No alert |
 
-Unknown titles default to red and log a console warning.
+`classifyTitle` checks the rows in this order, so `<threat> - האירוע הסתיים` is green and `<threat> - היכנסו למרחב המוגן` takes the threat's color. Unknown titles default to red and log a console warning.
 
 ### State Transitions & Priority
 
-- **Priority**: `red > purple > yellow` — a lower-priority color cannot overwrite a higher one. Green (all-clear) always overrides any active state.
-- **Green fade**: After receiving an all-clear, the polygon fades out over `GREEN_FADE_MS` (60 seconds) then returns to normal.
+- **Priority**: `red > purple > brown > yellow` — a lower-priority color cannot overwrite a higher one. Green (all-clear) always overrides any active state.
+- **Green fade**: After receiving an all-clear, the polygon fades out over `GREEN_FADE_MS` (2 minutes) then returns to normal.
 - **Page load**: History API is fetched to reconstruct current state before polling begins.
 
 ## Map Rendering
@@ -198,9 +200,7 @@ Both produce the same `protomaps` basemap schema — the map code works identica
 
 ### Geocoding
 
-`web/cities_geo.json` maps ~1,430 Oref location names to `[lat, lng]`. Locations without coordinates are silently skipped.
-
-**Known gap**: Locations south of ~30.6°N (Eilat, Arava valley) are missing from the geocoding data.
+The main map needs no coordinates: alerts are matched to polygons by location name (`featureMap`). `web/oref_points.json` maps the 1,449 Oref location names to `[lat, lng]` and is loaded on demand (`ensureOrefPoints`) by the ellipse and prediction modes.
 
 ## UI
 
